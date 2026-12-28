@@ -18,7 +18,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@1&display=swap" rel="stylesheet">
-  <script src="https://cdn.usefathom.com/script.js" data-site="LGLORWWT" defer></script>
   <style>
     @font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url(fonts/inter-v12-latin-regular.woff2) format("woff2"); }
     @font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url(fonts/inter-v12-latin-500.woff2) format("woff2"); }
@@ -368,7 +367,7 @@
     .wl-form {
       position: relative;
       display: flex;
-      width: min(440px, 100%);
+      width: min(560px, 100%);
       margin-top: 34px;
       padding: 5px;
       border-radius: 14px;
@@ -389,7 +388,7 @@
         0 20px 50px -20px rgba(0, 0, 0, 0.8);
     }
 
-    .wl-form input[type="email"] {
+    .wl-form .wl-field {
       flex: 1;
       min-width: 0;
       height: 46px;
@@ -403,6 +402,7 @@
     }
 
     .wl-form input::placeholder { color: var(--label-3); }
+    .wl-form .wl-field[name="name"] { flex: 0.8; box-shadow: 1px 0 0 rgba(255, 255, 255, 0.1); }
 
     .wl-form button {
       flex: none;
@@ -498,6 +498,8 @@
       .wl-main { padding-bottom: 190px; }
       .wl-sub { font-size: 16px; }
       .wl-form { flex-direction: column; gap: 6px; }
+      .wl-form .wl-field { flex: none; }
+      .wl-form .wl-field[name="name"] { flex: none; box-shadow: 0 1px 0 rgba(255, 255, 255, 0.1); }
       .wl-form button { width: 100%; }
     }
 
@@ -517,6 +519,8 @@
       *, *::before, *::after { animation-duration: 0.01s !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; }
     }
   </style>
+  <!-- Umami analytics (cookieless). Website ID: cloud.umami.is > Settings > Websites. Only counts smileshot.ai, not local copies. -->
+  <script defer src="https://cloud.umami.is/script.js" data-website-id="ec430b0a-4b72-4418-b134-9ce3a3228beb" data-domains="smileshot.ai,www.smileshot.ai"></script>
 </head>
 <body>
  <div class="wl-page" data-wl-page>
@@ -534,11 +538,13 @@
     </h1>
     <p class="wl-sub wl-in" style="--d: 0.65s">A calmer, smarter home for the work you&rsquo;re proudest of.<br>Be the first to see it.</p>
 
-    <!-- Paste a form service URL (e.g. Formspree) into data-endpoint to collect sign-ups.
-         Left empty, the form opens a pre-filled email to info@smileshot.ai instead. -->
-    <form class="wl-form wl-in" style="--d: 0.8s" data-endpoint="" novalidate>
+    <!-- Sign-ups go to the SmileShot API (identity service, through the API gateway), which stores
+         them and emails info@smileshot.ai. If the API can't be reached (it sleeps out of hours),
+         the form opens a pre-filled email to info@smileshot.ai instead. Empty data-api: email only. -->
+    <form class="wl-form wl-in" style="--d: 0.8s" data-api="https://ca-smshot-api-gateway-d1.calmwave-97fc54d1.uksouth.azurecontainerapps.io/identity/v1/public/interest" novalidate>
       <label class="wl-hp" aria-hidden="true">Leave this empty<input type="text" name="_gotcha" tabindex="-1" autocomplete="off"></label>
-      <input type="email" name="email" placeholder="Your email address" autocomplete="email" required aria-label="Email address">
+      <input class="wl-field" type="text" name="name" placeholder="Your name" autocomplete="name" maxlength="100" required aria-label="Your name">
+      <input class="wl-field" type="email" name="email" placeholder="Your email address" autocomplete="email" maxlength="254" required aria-label="Email address">
       <button type="submit">Join the waitlist</button>
     </form>
     <div class="wl-done" role="status">
@@ -602,15 +608,34 @@
       // Sign-up
       var form = main.querySelector(".wl-form");
       var input = form.querySelector('input[type="email"]');
+      var nameInput = form.querySelector('input[name="name"]');
       var button = form.querySelector("button");
       var note = main.querySelector("[data-wl-note]");
       var noteHTML = note.innerHTML;
-      var endpoint = form.getAttribute("data-endpoint");
+      var api = form.getAttribute("data-api");
 
-      function fail(msg) {
+      // Analytics events (Umami). Never send the email address or anything else typed in the form.
+      function track(name, data) {
+        if (window.umami) window.umami.track(name, data);
+      }
+
+      // "form started": the visitor clicked into or typed in the email box (once per visit)
+      var started = false;
+      function markStarted() {
+        if (started) return;
+        started = true;
+        track("waitlist form started");
+      }
+      [nameInput, input].forEach(function (el) {
+        el.addEventListener("focus", markStarted);
+        el.addEventListener("input", markStarted);
+      });
+
+      function fail(msg, reason, field) {
+        track("waitlist error", { reason: reason || "other" });
         note.textContent = msg;
         note.classList.add("is-error");
-        input.focus();
+        (field || input).focus();
       }
 
       function done(text) {
@@ -618,34 +643,88 @@
         main.classList.add("is-done");
         note.innerHTML = noteHTML;
         note.classList.remove("is-error");
-        if (window.fathom) window.fathom.trackEvent("waitlist signup");
+      }
+
+      function mailFallback(name, email) {
+        // The API isn't connected or can't be reached: hand over to the visitor's email app
+        window.location.href = "mailto:info@smileshot.ai?subject=" + encodeURIComponent("Join the waitlist") +
+          "&body=" + encodeURIComponent("Please add me to the waitlist.\n\nName: " + name + "\nEmail: " + email);
+        track("waitlist email fallback");
+        done("Almost there: just send the email that opened to join the list.");
+      }
+
+      // fetch with a time limit, so a sleeping API falls back to email instead of hanging
+      function request(url, options, ms) {
+        var ctrl = window.AbortController ? new AbortController() : null;
+        var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, ms) : null;
+        if (ctrl) options.signal = ctrl.signal;
+        return fetch(url, options).then(function (r) {
+          clearTimeout(timer);
+          return r.json().catch(function () { return {}; }).then(function (body) { return { status: r.status, body: body }; });
+        }, function (err) {
+          clearTimeout(timer);
+          throw err;
+        });
+      }
+
+      // A signed form token, fetched when the page opens. The API only accepts a sign-up a couple
+      // of seconds after its token was issued (people take a moment, scripts don't).
+      var MIN_WAIT = 2500;
+      var token = null;
+      function getToken() {
+        return request(api + "/token", { method: "GET", headers: { Accept: "application/json" } }, 8000).then(function (res) {
+          if (res.status !== 200 || !res.body.data || !res.body.data.form_token) throw new Error("token " + res.status);
+          token = { value: res.body.data.form_token, at: Date.now() };
+          return token;
+        });
+      }
+      var tokenReady = api ? getToken().catch(function () { return null; }) : Promise.resolve(null);
+
+      function submit(name, email, retried) {
+        return (token ? Promise.resolve(token) : getToken()).then(function (t) {
+          var wait = Math.max(0, MIN_WAIT - (Date.now() - t.at));
+          return new Promise(function (ok) { setTimeout(ok, wait); }).then(function () {
+            return request(api, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Accept: "application/json" },
+              body: JSON.stringify({
+                name: name,
+                email: email,
+                source: "waitlist",
+                form_token: t.value,
+                _gotcha: form.querySelector('[name="_gotcha"]').value
+              })
+            }, 15000);
+          });
+        }).then(function (res) {
+          if (res.status === 202 || res.status === 200) {
+            track("waitlist signup");
+            return done();
+          }
+          if (res.status === 400 && res.body.code === "form_token" && !retried) {
+            token = null; // expired (page open for hours): get a new one and try once more
+            return submit(name, email, true);
+          }
+          if (res.status === 400 && res.body.message) return fail(res.body.message, "rejected by server");
+          if (res.status === 429) return fail("Too many attempts. Please wait a minute and try again.", "rate limited");
+          mailFallback(name, email);
+        });
       }
 
       form.addEventListener("submit", function (e) {
         e.preventDefault();
+        var name = nameInput.value.trim();
         var email = input.value.trim();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Please enter a valid email address.");
+        if (!name) return fail("Please enter your name.", "missing name", nameInput);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Please enter a valid email address.", "invalid email");
         if (form.querySelector('[name="_gotcha"]').value) return done();
-
-        if (!endpoint) {
-          // No form service connected yet: hand over to the visitor's email app
-          window.location.href = "mailto:info@smileshot.ai?subject=" + encodeURIComponent("Join the waitlist") +
-            "&body=" + encodeURIComponent("Please add me to the waitlist: " + email);
-          return done("Almost there: just send the email that opened to join the list.");
-        }
+        if (!api || !window.fetch) return mailFallback(name, email);
 
         button.disabled = true;
-        fetch(endpoint, { method: "POST", body: new FormData(form), headers: { Accept: "application/json" } })
-          .then(function (r) {
-            if (!r.ok) throw new Error(r.status);
-            done();
-          })
-          .catch(function () {
-            fail("Something went wrong. Please try again, or email info@smileshot.ai.");
-          })
-          .then(function () {
-            button.disabled = false;
-          });
+        tokenReady
+          .then(function () { return submit(name, email, false); })
+          .catch(function () { mailFallback(name, email); })
+          .then(function () { button.disabled = false; });
       });
 
       if (reduce) main.querySelectorAll(".wl-in").forEach(function (el) { el.style.filter = "none"; });
